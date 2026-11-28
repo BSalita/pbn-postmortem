@@ -9,6 +9,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import threading
 from datetime import datetime, timezone
 from typing import List, Optional, Union
 
@@ -16,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+import pbn_double_dummy as double_dummy
 import pbn_postmortem_create as create
 import pbn_postmortem_service as service
 
@@ -61,6 +63,18 @@ class ClaimRequest(BaseModel):
     total_tricks: Optional[int] = None
     leader: Optional[str] = None
     budget: int = 2_000_000
+
+
+class DoubleDummyRequest(BaseModel):
+    """One deal: PBN N:<N> <E> <S> <W>; vul None, NS, EW or Both; dealer optional."""
+
+    deal: str
+    vul: Optional[str] = "None"
+    dealer: Optional[str] = None
+
+
+# DDS keeps solver memory per thread; one table at a time.
+_dd_lock = threading.Lock()
 
 
 # A claim checks in milliseconds; the hardest valid ones need millions of
@@ -273,6 +287,30 @@ def claim(request: ClaimRequest) -> dict:
             "rejected, as BBO does."
         ),
     }
+
+
+@app.post("/pbn/dd")
+def double_dummy_table(request: DoubleDummyRequest) -> dict:
+    """Double-dummy tricks for every declarer and strain, and par.
+
+    tricks[seat][strain]; best[side][strain] with the declarer and the
+    contract that makes; par (score for North-South and the contracts),
+    chosen by the dealer's side when it matters; summary in words.
+    """
+    try:
+        dds = _claim_checker()
+    except (ImportError, FileNotFoundError, OSError) as exc:
+        raise HTTPException(status_code=503, detail=f"double-dummy library unavailable: {exc}") from exc
+    if not getattr(dds, "DDSS_AVAILABLE", True):
+        raise HTTPException(status_code=503, detail="the double-dummy library is not loaded")
+    try:
+        deal = double_dummy.normalize_deal(request.deal)
+        with _dd_lock:
+            return double_dummy.solve(deal, request.vul, request.dealer, dds=dds)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 if __name__ == "__main__":
