@@ -6,13 +6,14 @@ generate through POST /pbn/generate.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import pathlib
+import socket
 import sys
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
-import fsspec
 import polars as pl
 from endplay.parsers import lin, pbn
 from endplay.types import Board
@@ -21,9 +22,16 @@ import pbn_postmortem_service as service
 
 _APP_DIR = pathlib.Path(__file__).resolve().parent
 _LIN_BODY_MARKERS = ('pn|', 'md|', 'qx|', 'vg|', 'mb|', 'sv|', 'ah|')
-_FETCH_SCHEMES = ('http', 'https', 'file', 's3', 'gs', 'ftp')
+_FETCH_SCHEMES = ('http', 'https')
 DEFAULT_SD_SAMPLES = 10
 RECOMMENDED_BOARD_MAX = 100
+# Audit 2026-12-03 P1: the service reads only http(s) on public addresses (also a ?linurl= target and
+# every redirect), at most MAX_SOURCE_BYTES, at most MAX_BOARDS boards (an error, not a warning); a value without a scheme must
+# name a sample file that sits beside this module (the app's default game). No file://, no paths.
+MAX_SOURCE_BYTES = 2_000_000
+MAX_BOARDS = 400                # the default sample game has 320
+MAX_REDIRECTS = 5
+FETCH_TIMEOUT_S = 20
 
 
 def _ensure_mlbridge_on_path() -> None:
@@ -136,10 +144,62 @@ def display_path_for_source(url: str, suffix: str) -> pathlib.Path:
     return path
 
 
+def _check_public_host(host: Optional[str]) -> None:
+    """Refuse loopback, private, link-local, CGNAT/tailnet and other non-global addresses."""
+    if not host:
+        raise ValueError("The URL has no host.")
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror as exc:
+        raise ValueError(f"Cannot resolve host {host}.") from exc
+    for info in infos:
+        address = ipaddress.ip_address(info[4][0].split('%')[0])
+        if not address.is_global:
+            raise ValueError(f"{host} is not a public address; only public http(s) URLs are read.")
+
+
+def _fetch_remote(url: str) -> str:
+    import requests
+
+    for _hop in range(MAX_REDIRECTS + 1):
+        parsed = urlparse(url)
+        if parsed.scheme not in _FETCH_SCHEMES:
+            raise ValueError("Only http(s) URLs are read.")
+        _check_public_host(parsed.hostname)
+        with requests.get(url, stream=True, timeout=FETCH_TIMEOUT_S, allow_redirects=False) as response:
+            if response.is_redirect or response.is_permanent_redirect:
+                url = urljoin(url, response.headers.get('Location', ''))
+                continue
+            response.raise_for_status()
+            data = bytearray()
+            for chunk in response.iter_content(chunk_size=65536):
+                data.extend(chunk)
+                if len(data) > MAX_SOURCE_BYTES:
+                    raise ValueError(f"The file is larger than {MAX_SOURCE_BYTES // 1_000_000} MB.")
+            return data.decode(response.encoding or 'utf-8', errors='replace')
+    raise ValueError(f"More than {MAX_REDIRECTS} redirects.")
+
+
+def sample_file(value: str) -> Optional[pathlib.Path]:
+    """A bare file name of a .pbn/.lin sample beside this module, else None."""
+    value = (value or '').strip()
+    if not value or urlparse(value).scheme or pathlib.PurePath(value).name != value:
+        return None
+    if '/' in value or '\\' in value or pathlib.Path(value).suffix.lower() not in ('.pbn', '.lin'):
+        return None
+    path = _APP_DIR / value
+    return path if path.is_file() else None
+
+
 def _read_text(url: str) -> str:
-    of = fsspec.open(url, mode='r', encoding='utf-8')
-    with of as handle:
-        return handle.read()
+    """Read a source: a public http(s) URL, or a sample file beside the app by bare name."""
+    url = (url or '').strip()
+    if urlparse(url).scheme in _FETCH_SCHEMES:
+        return _fetch_remote(url)
+    sample = sample_file(url)
+    if sample is None:
+        raise ValueError("Only public http(s) URLs (or a BBO Hand Viewer URL with ?lin=) are read.")
+    return sample.read_text(encoding='utf-8')
 
 
 def _parse_boards(file_data: str, kind: str, source: str) -> List[Board]:
@@ -149,6 +209,8 @@ def _parse_boards(file_data: str, kind: str, source: str) -> List[Board]:
         raise ValueError(f"Error parsing {kind.upper()} data from {source}: {exc}") from exc
     if not boards:
         raise ValueError(f"{source} has no boards.")
+    if len(boards) > MAX_BOARDS:
+        raise ValueError(f"{source} has {len(boards)} boards; at most {MAX_BOARDS} are read.")
     return boards
 
 
