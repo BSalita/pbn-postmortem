@@ -6,10 +6,13 @@ import io
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
 import threading
+
+import duckdb
 from datetime import datetime, timezone
 from typing import List, Optional, Union
 
@@ -87,6 +90,8 @@ def _run(callable_, /, *args, **kwargs):
         return callable_(*args, **kwargs)
     except (FileNotFoundError, KeyError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except duckdb.Error as exc:     # audit 2026-12-03 P7: was a bare HTTP 500
+        raise HTTPException(status_code=422, detail=f"SQL error: {exc}") from exc
 
 
 _GENERATE_TIMEOUT_S = 600
@@ -125,6 +130,12 @@ def _generate_isolated(
             ) from exc
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+            # The child's last line names the reason ("ValueError: Only public http(s) URLs ..."): a caller
+            # gets that as 422, not the traceback as a bare 500 (audit 2026-12-03 P7).
+            last = next((line.strip() for line in reversed(detail.splitlines()) if line.strip()), "")
+            reason = re.match(r"^(?:\w+\.)*(ValueError|FileNotFoundError|KeyError): (.+)$", last)
+            if reason:
+                raise ValueError(reason.group(2))
             raise RuntimeError(detail[-4000:] if len(detail) > 4000 else detail)
         return json.loads(meta_path.read_text(encoding="utf-8"))
     finally:

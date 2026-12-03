@@ -33,6 +33,11 @@ _APP_DIR = pathlib.Path(__file__).resolve().parent
 CACHE_DIR = pathlib.Path(os.environ.get("PBN_POSTMORTEM_CACHE_DIR", str(_APP_DIR / "cache")))
 
 CON_REGISTER_NAME = "self"
+
+# FROM self in any spacing or case, also "self" quoted (audit 2026-12-03 P7: a line break between FROM
+# and self made the service prefix a second FROM self and fail).
+_READS_SELF = re.compile(r'\bfrom\s+"?' + re.escape(CON_REGISTER_NAME) + r'"?(?![\w])', re.IGNORECASE)
+
 DUCKDB_THREADS = 8
 DEFAULT_SQL_ROW_LIMIT = 500
 MAX_SQL_ROW_LIMIT = 2000
@@ -185,7 +190,7 @@ def run_sql(df: pl.DataFrame, sql: str, limit: Optional[int] = None) -> Dict[str
     sql = sql.strip().rstrip(";")
     # Same convenience as the app's ShowDataFrameTable: allow DuckDB's
     # FROM-first syntax by prepending the table when it is not referenced.
-    if f"from {CON_REGISTER_NAME}" not in sql.lower():
+    if not _READS_SELF.search(sql):
         sql = f"FROM {CON_REGISTER_NAME} " + sql
     # external access off: only the registered dataframe is queryable.
     con = duckdb.connect(
