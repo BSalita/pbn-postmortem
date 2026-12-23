@@ -333,6 +333,22 @@ def augment_boards_df(
     return df
 
 
+def saved_postmortem(url: str, sd_samples: int = DEFAULT_SD_SAMPLES) -> Optional[Tuple[pl.DataFrame, Dict[str, Any]]]:
+    """(df, meta) of a source that was built before, read from its file; None when there is none. Solves nothing."""
+    try:
+        df, meta = service.load_postmortem(service.url_to_cache_key(url))
+    except FileNotFoundError:
+        return None
+    return df, {
+        **meta,
+        'cached': True,
+        'sd_samples': sd_samples,
+        'query_hint': (
+            'Pass this key, or the same URL, to /pbn/boards, /pbn/sql, or /pbn/schema.'
+        ),
+    }
+
+
 def generate_postmortem(
     url: str,
     *,
@@ -347,20 +363,9 @@ def generate_postmortem(
         raise ValueError("A PBN, LIN, or BBO Hand Viewer URL is required.")
     sd_samples = max(1, min(int(sd_samples), 1000))
     key = service.url_to_cache_key(url)
-    if not force:
-        try:
-            df, meta = service.load_postmortem(key)
-            meta = {
-                **meta,
-                'cached': True,
-                'sd_samples': sd_samples,
-                'query_hint': (
-                    'Pass this key, or the same URL, to /pbn/boards, /pbn/sql, or /pbn/schema.'
-                ),
-            }
-            return df, meta
-        except FileNotFoundError:
-            pass
+    saved = None if force else saved_postmortem(url, sd_samples)
+    if saved is not None:
+        return saved
 
     boards, path_url, kind = load_boards_from_source(url)
     warning = None

@@ -100,7 +100,13 @@ _GENERATE_TIMEOUT_S = 600
 def _generate_isolated(
     url: str, sd_samples: int = 10, force: bool = False
 ) -> dict:
-    """Run generate in a child process so a native crash cannot kill uvicorn."""
+    """The game's description. A saved game is read here; a new one is built in a child process, so that a
+    native crash of the solver cannot kill uvicorn."""
+    url = (url or "").strip()
+    sd_samples = max(1, min(int(sd_samples), 1000))
+    saved = None if force else create.saved_postmortem(url, sd_samples)
+    if saved is not None:
+        return saved[1]
     here = pathlib.Path(__file__).resolve().parent
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as handle:
         meta_path = pathlib.Path(handle.name)
