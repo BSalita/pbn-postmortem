@@ -76,7 +76,7 @@ for _p in _resolved_libs:
 from typing import Any
 
 import streamlitlib
-from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit
+from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, lock_down_duckdb
 from mlBridge.mlBridgePostmortemLib import PostmortemBase, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
 from mlBridge.mlBridgeLib import cast_numeric_display_columns
 #import mlBridgeBiddingLib
@@ -174,15 +174,18 @@ def display_experiments(df):
 
 
 # Visitors type SQL on this page, so it works on the session's own tables only: DuckDB opens no file, no other
-# database and no extension, and SQL can't change the settings back.
-SESSION_DUCKDB_CONFIG = {'enable_external_access': 'false', 'lock_configuration': 'true',
-                         'memory_limit': DEFAULT_SQL_MEMORY_LIMIT}
+# database and no extension, and SQL can't change the settings back. Locked after connect, not in its config: that
+# would leave the file ':memory:' in the app's folder open to SQL, as a temporary folder would be ('': none).
+def open_session_duckdb():
+    con = duckdb.connect(config={'memory_limit': DEFAULT_SQL_MEMORY_LIMIT, 'temp_directory': ''})
+    lock_down_duckdb(con)
+    return con
 
 
 def get_session_duckdb_connection():
     """Get or create a DuckDB connection for the current session."""
     if 'con' not in st.session_state or st.session_state.con is None:
-        st.session_state.con = duckdb.connect(config=SESSION_DUCKDB_CONFIG)
+        st.session_state.con = open_session_duckdb()
         st.session_state.con_register_name = 'self'
     return st.session_state.con
 
