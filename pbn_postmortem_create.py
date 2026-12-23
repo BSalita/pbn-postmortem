@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import pathlib
+import re
 import socket
 import sys
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -222,9 +223,31 @@ def _read_text(url: str) -> str:
     return sample.read_text(encoding='utf-8')
 
 
+_RESULT_OR_CONTRACT = re.compile(r'^[ \t]*\[(Result|Contract)\s+"([^"]*)"\]', re.IGNORECASE | re.MULTILINE)
+
+
+def _load_pbn(file_data: str) -> List[Board]:
+    """endplay reads a missing result as 0 tricks and a missing contract as a board that was passed out. Here such a
+    board gets no_result = True, or no contract."""
+    def repeated(match):
+        # Under another name endplay keeps the words of the file as they are. A contract "?" would lose the dealer.
+        name, value = match[1].title(), match[2].strip()
+        return f'[Given{name} "{value}"]\n[{name} "{"" if value == "?" else value}"]'
+
+    boards = pbn.loads(_RESULT_OR_CONTRACT.sub(repeated, file_data))
+    for board in boards:
+        result, contract = (board.info.pop(name, '').strip() for name in ('GivenResult', 'GivenContract'))
+        if 'ScoreTable' in board.info:
+            continue        # results of many tables, in their own columns
+        board.no_result = result in ('', '?')
+        if contract in ('', '?'):
+            board.contract = None
+    return boards
+
+
 def _parse_boards(file_data: str, kind: str, source: str) -> List[Board]:
     try:
-        boards = lin.loads(file_data) if kind == 'lin' else pbn.loads(file_data)
+        boards = lin.loads(file_data) if kind == 'lin' else _load_pbn(file_data)
     except Exception as exc:
         raise ValueError(f"Error parsing {kind.upper()} data from {source}: {exc}") from exc
     if not boards:
@@ -286,8 +309,16 @@ def boards_to_mlbridge_df(boards: List[Board], path_url: pathlib.Path) -> pl.Dat
     _ensure_mlbridge_on_path()
     from mlBridge import mlBridgeEndplayLib
 
+    for seat in ('North', 'East', 'South', 'West'):
+        if not any(seat in board.info for board in boards):     # a file without player names
+            for board in boards:
+                board.info[seat] = ''
     df = mlBridgeEndplayLib.endplay_boards_to_df({path_url: boards})
-    return mlBridgeEndplayLib.convert_endplay_df_to_mlBridge_df(df)
+    df = mlBridgeEndplayLib.convert_endplay_df_to_mlBridge_df(df)
+    if any(getattr(board, 'no_result', False) for board in boards) and df.height == len(boards):
+        unknown = pl.Series([getattr(board, 'no_result', False) for board in boards]) & (pl.Series(df['Contract']) != 'PASS')
+        df = df.with_columns(pl.when(unknown).then(None).otherwise(pl.col(name)).alias(name) for name in ('Result', 'Tricks', 'Score'))
+    return df
 
 
 def augment_boards_df(
