@@ -172,10 +172,15 @@ def display_experiments(df):
         # st.write(f"Frequency where exceeding ExpMaxScore_Diff_NS: All:{all} Open:{open} Closed:{closed} Open-Closed:{open-closed}")
 
 
+# Visitors type SQL on this page, so it works on the session's own tables only: DuckDB opens no file, no other
+# database and no extension, and SQL can't change the settings back.
+SESSION_DUCKDB_CONFIG = {'enable_external_access': 'false', 'lock_configuration': 'true'}
+
+
 def get_session_duckdb_connection():
     """Get or create a DuckDB connection for the current session."""
     if 'con' not in st.session_state or st.session_state.con is None:
-        st.session_state.con = duckdb.connect()
+        st.session_state.con = duckdb.connect(config=SESSION_DUCKDB_CONFIG)
         st.session_state.con_register_name = 'self'
     return st.session_state.con
 
@@ -743,6 +748,10 @@ class PostmortemPbn(PostmortemBase):
         pass
     
     # Override abstract methods
+    def get_session_duckdb_connection(self):
+        """This page's connection. PostmortemBase opens the session's connection through this method, before the page does."""
+        return get_session_duckdb_connection()
+
     def initialize_session_state(self):
         """Initialize app-specific session state."""
         # First initialize common session state
