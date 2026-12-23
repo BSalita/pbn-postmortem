@@ -77,7 +77,7 @@ from typing import Any
 
 import streamlitlib
 from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, lock_down_duckdb
-from mlBridge.mlBridgePostmortemLib import PostmortemBase, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
+from mlBridge.mlBridgePostmortemLib import PostmortemBase, open_game_table, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
 from mlBridge.mlBridgeLib import cast_numeric_display_columns
 #import mlBridgeBiddingLib
 import pbn_postmortem_api_client as pbn_api
@@ -363,9 +363,7 @@ def change_game_state():
         st.session_state.df = filter_dataframe(st.session_state.df, st.session_state.group_id, st.session_state.session_id, st.session_state.player_id, st.session_state.partner_id)
         assert st.session_state.df.select(pl.col(pl.Object)).is_empty(), f"Found Object columns: {[col for col, dtype in st.session_state.df.schema.items() if dtype == pl.Object]}"
 
-        # Register dataframe with session-specific connection
-        con = get_session_duckdb_connection()
-        when_connection_free(lambda: con.register(st.session_state.con_register_name, st.session_state.df)) # ugh, df['scores_l'] must be previously dropped otherwise this hangs. reason unknown.
+        open_game_table(st.session_state.df, open_session_duckdb)
 
     return
 
