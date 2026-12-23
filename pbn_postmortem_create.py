@@ -158,14 +158,34 @@ def _check_public_host(host: Optional[str]) -> None:
             raise ValueError(f"{host} is not a public address; only public http(s) URLs are read.")
 
 
+def _public_url(url: str) -> str:
+    """The address exactly as requests will open it, once its host is checked.
+
+    urlparse and requests read a backslash, a control character or a user name in an address differently, so such
+    an address is refused.
+    """
+    import requests
+
+    if '\\' in url or any(ord(character) < 32 or ord(character) == 127 for character in url):
+        raise ValueError("The URL has characters that are not allowed.")
+    if urlparse(url).scheme not in _FETCH_SCHEMES:
+        raise ValueError("Only http(s) URLs are read.")
+    try:
+        url = requests.Request('GET', url).prepare().url
+    except requests.RequestException as exc:
+        raise ValueError(f"The URL cannot be read: {exc}") from exc
+    parsed = urlparse(url)
+    if '@' in parsed.netloc:
+        raise ValueError("A URL with a user name is not read.")
+    _check_public_host(parsed.hostname)
+    return url
+
+
 def _fetch_remote(url: str) -> str:
     import requests
 
     for _hop in range(MAX_REDIRECTS + 1):
-        parsed = urlparse(url)
-        if parsed.scheme not in _FETCH_SCHEMES:
-            raise ValueError("Only http(s) URLs are read.")
-        _check_public_host(parsed.hostname)
+        url = _public_url(url)
         with requests.get(url, stream=True, timeout=FETCH_TIMEOUT_S, allow_redirects=False) as response:
             if response.is_redirect or response.is_permanent_redirect:
                 url = urljoin(url, response.headers.get('Location', ''))

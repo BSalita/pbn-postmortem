@@ -42,6 +42,65 @@ class SourcePolicyTests(unittest.TestCase):
                         create.load_boards_from_source(url)
                     get.assert_not_called()
 
+    def test_checks_the_host_that_requests_opens(self) -> None:
+        def resolve(host, port):
+            return [(2, 1, 6, "", ("127.0.0.1" if host == "127.0.0.1" else "93.184.215.14", 0))]
+
+        class Redirect:
+            is_redirect = is_permanent_redirect = True
+            headers = {"Location": "http://127.0.0.1:8520\\@example.com/game.pbn"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        with patch.object(create.socket, "getaddrinfo", side_effect=resolve):
+            for url in (
+                "http://127.0.0.1:8520\\@example.com/game.pbn",
+                "http://example.com\\@127.0.0.1:8520/game.pbn",
+                "http://user@example.com/game.pbn",
+                "http://user:word@example.com/game.pbn",
+                "http://exam\tple.com/game.pbn",
+                "https://www.bridgebase.com/tools/handviewer.html?linurl=http://127.0.0.1:8520%5C@example.com/x.lin",
+            ):
+                with self.subTest(url=url), patch("requests.get") as get:
+                    with self.assertRaises(ValueError):
+                        create.load_boards_from_source(url)
+                    get.assert_not_called()
+            with patch("requests.get", return_value=Redirect()) as get:
+                with self.assertRaises(ValueError):
+                    create._fetch_remote("http://example.com/game.pbn")
+                self.assertEqual(get.call_count, 1)
+
+    def test_an_ordinary_address_is_still_read(self) -> None:
+        class File:
+            is_redirect = is_permanent_redirect = False
+            encoding = "utf-8"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def raise_for_status(self):
+                return None
+
+            def iter_content(self, chunk_size):
+                yield b"boards"
+
+        with patch.object(create, "_check_public_host") as check, patch("requests.get", return_value=File()) as get:
+            for url in (
+                "https://example.com/My game 1.pbn",
+                "https://example.com:8443/a/b.pbn?x=1&y=a@b.c#top",
+                "http://example.com/%7Eclub/r\u00e9sultats.lin",
+            ):
+                self.assertEqual(create._fetch_remote(url), "boards")
+                check.assert_called_with("example.com")
+        self.assertEqual(get.call_args_list[0].args[0], "https://example.com/My%20game%201.pbn")
+
     def test_redirect_to_a_private_address_is_refused(self) -> None:
         class Redirect:
             is_redirect = True

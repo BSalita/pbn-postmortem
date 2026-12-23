@@ -17,7 +17,6 @@ from stqdm import stqdm
 from st_aggrid import AgGrid
 
 import pathlib
-import fsspec
 import polars as pl
 import duckdb
 import json
@@ -315,52 +314,6 @@ def show_sql_query_change():
     sync_url_params_from_state()
 
 
-# Written mostly by chatgpt.
-# Define the recursive flattening function
-def flatten_df(df):
-    """
-    Recursively flattens a Polars DataFrame by unnesting struct fields
-    and exploding lists, handling any level of nested lists and structs.
-    
-    Parameters:
-    - df: Polars DataFrame with potentially nested data
-    
-    Returns:
-    - Fully flattened Polars DataFrame with no lists or structs
-    """
-
-    # Iterate through all columns in the DataFrame
-    for col_name in df.columns:
-        col = df[col_name]
-        dtype = col.dtype
-
-        # If the column is a Struct, unnest it
-        if dtype.base_type() == pl.Struct:
-            # Get the fields of the struct
-            fields = col.struct.fields
-            # Unnest each field into a new column
-            for field in fields:
-                new_col_name = f"{col_name}_{field}"
-                df = df.with_columns(col.struct.field(field).alias(new_col_name))
-            # Drop the original struct column
-            assert col_name in df.columns, col_name
-            df = df.drop(col_name)
-            return flatten_df(df) # only recurse if df is changed
-        
-        # If the column is a List, get the first element and check if it is a Struct, if so, unnest it.
-        elif dtype.base_type() == pl.List:
-            # unnest the inner struct
-            print('List:', col_name, dtype.inner, col[0] is None, dtype, dtype.base_type())
-            if df.height:
-                if col[0] is not None:
-                    if col[0].dtype.base_type() == pl.Struct:
-                        # confused here: why does concat need to be done after unnest? I thought it unnests in place and drops the original column.
-                        df = pl.concat([df,col[0].struct.unnest()],how='horizontal')
-                        return flatten_df(df.drop(col_name)) # only recurse if df is changed
-    
-    return df
-
-
 def change_game_state():
 
     st.markdown('<div style="height: 50px;"><a name="top-of-report"></a></div>', unsafe_allow_html=True)
@@ -389,22 +342,6 @@ def change_game_state():
             sync_url_params_from_state()
             return
         sync_url_params_from_state()
-
-        path = url.split('?', 1)[0]
-        if path.lower().endswith('.json'):
-            with st.spinner(f"Loading {url} ..."):
-                try:
-                    of = fsspec.open(url, mode='r', encoding='utf-8')
-                    with of as f:
-                        file_data = f.read()
-                except Exception as e:
-                    st.error(f"Error opening or reading {url}: {e}")
-                    return
-            json_data = json.loads(file_data)
-            json_df = pl.DataFrame(json_data)
-            df = flatten_df(json_df)
-            st.dataframe(df)
-            return
 
         force = bool(st.session_state.pop('_pbn_generate_force', False))
         try:
