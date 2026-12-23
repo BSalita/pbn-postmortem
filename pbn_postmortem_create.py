@@ -290,28 +290,6 @@ def boards_to_mlbridge_df(boards: List[Board], path_url: pathlib.Path) -> pl.Dat
     return mlBridgeEndplayLib.convert_endplay_df_to_mlBridge_df(df)
 
 
-def apply_default_board_flags(df: pl.DataFrame) -> pl.DataFrame:
-    """PBN/LIN sources rarely have player ids; bake all-true personalization flags."""
-    df = df.with_columns(
-        pl.lit(True).alias('Boards_I_Played'),
-        pl.lit(True).alias('Boards_I_Declared'),
-        pl.lit(True).alias('Boards_Partner_Declared'),
-    )
-    df = df.with_columns(
-        pl.col('Boards_I_Played').alias('Boards_We_Played'),
-        pl.col('Boards_I_Played').alias('Our_Boards'),
-        (pl.col('Boards_I_Declared') | pl.col('Boards_Partner_Declared')).alias('Boards_We_Declared'),
-    )
-    contract = pl.col('Contract') if 'Contract' in df.columns else pl.lit('PASS')
-    return df.with_columns(
-        (
-            pl.col('Boards_I_Played')
-            & ~pl.col('Boards_We_Declared')
-            & contract.ne('PASS')
-        ).alias('Boards_Opponent_Declared'),
-    )
-
-
 def augment_boards_df(
     df: pl.DataFrame,
     sd_samples: int = DEFAULT_SD_SAMPLES,
@@ -376,7 +354,7 @@ def generate_postmortem(
         )
     df = boards_to_mlbridge_df(boards, path_url)
     df = augment_boards_df(df, sd_samples=sd_samples, progress=progress, lock_func=lock_func)
-    df = apply_default_board_flags(df)
+    df = service.apply_default_board_flags(df)
     service.save_augmented_df_to_cache(df, url)
     _df, meta = service.load_postmortem(key)
     meta = {

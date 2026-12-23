@@ -10,8 +10,8 @@ parquets and runs DuckDB SQL against the dataframe registered as 'self',
 mirroring how the app's SQL favorites work.
 
 Unlike the ACBL/ffbridge postmortem services there is no player
-personalization step: PBN files rarely carry player ids, so the app bakes
-all-true Boards_I_Played/... flags into the saved dataframe.
+personalization step: PBN files rarely carry player ids, so "we" are North-South:
+every board counts as played by us, and the seat of the declarer says who declared.
 
 Env:
   PBN_POSTMORTEM_CACHE_DIR  cache directory (default ./cache next to this file)
@@ -118,6 +118,19 @@ def url_to_cache_key(url: str) -> str:
     return f"{stem}-{hashlib.md5(url.encode('utf-8')).hexdigest()[:8]}"
 
 
+def apply_default_board_flags(df: pl.DataFrame) -> pl.DataFrame:
+    """A PBN or LIN file has no player of its own. "We" are North-South, "I" am North, and every board counts as
+    played; who declared is taken from the declarer's seat, because reports judge the result by it."""
+    declarer = pl.col('Declarer_Direction')
+    return df.with_columns(
+        *(pl.lit(True).alias(name) for name in ('Boards_I_Played', 'Boards_We_Played', 'Our_Boards')),
+        declarer.eq('N').fill_null(False).alias('Boards_I_Declared'),
+        declarer.eq('S').fill_null(False).alias('Boards_Partner_Declared'),
+        declarer.is_in(['N', 'S']).fill_null(False).alias('Boards_We_Declared'),
+        declarer.is_in(['E', 'W']).fill_null(False).alias('Boards_Opponent_Declared'),
+    )
+
+
 def save_augmented_df_to_cache(df: Any, url: str) -> pathlib.Path:
     """Persist the augmented dataframe. A sidecar df-{key}.json records the
     source URL since it cannot be reconstructed from the sanitized filename."""
@@ -168,6 +181,8 @@ def _read_parquet_cached(path: pathlib.Path) -> pl.DataFrame:
         if key in _df_cache:
             return _df_cache[key]
     df = pl.read_parquet(path)
+    if 'Declarer_Direction' in df.columns:
+        df = apply_default_board_flags(df)      # games saved before 2026-12-24 have every flag set
     with _df_cache_lock:
         if len(_df_cache) >= _DF_CACHE_MAX:
             _df_cache.pop(next(iter(_df_cache)))

@@ -399,12 +399,13 @@ def filter_dataframe(df, group_id, session_id, player_id, partner_id):
         pair_direction = 'EW'
         opponent_pair_direction = 'NS'
 
-    # todo: not sure what to do here. pbns might not contain names or ids. endplay has names but not ids.
+    # pbns might not contain names or ids. endplay has names but not ids.
+    # Without a player "we" are North-South: every board counts as played, the declarer's seat says who declared.
     if player_direction is None:
         df = df.with_columns(
-            pl.lit(True).alias('Boards_I_Played'), # player_id could be numeric
-            pl.lit(True).alias('Boards_I_Declared'), # player_id could be numeric
-            pl.lit(True).alias('Boards_Partner_Declared'), # partner_id could be numeric
+            pl.lit(True).alias('Boards_I_Played'),
+            pl.col('Declarer_Direction').eq('N').fill_null(False).alias('Boards_I_Declared'),
+            pl.col('Declarer_Direction').eq('S').fill_null(False).alias('Boards_Partner_Declared'),
         )
     else:
         # Store in session state
