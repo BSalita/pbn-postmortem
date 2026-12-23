@@ -77,7 +77,7 @@ from typing import Any
 
 import streamlitlib
 from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, lock_down_duckdb
-from mlBridge.mlBridgePostmortemLib import PostmortemBase, open_game_table, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
+from mlBridge.mlBridgePostmortemLib import PostmortemBase, close_game_table, open_game_table, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
 from mlBridge.mlBridgeLib import cast_numeric_display_columns
 #import mlBridgeBiddingLib
 import pbn_postmortem_api_client as pbn_api
@@ -325,8 +325,9 @@ def change_game_state():
     with st.spinner(f'Preparing Bridge Game Postmortem Report. Takes 2 minutes total...'):
         #with st.session_state.chat_container:
         reset_game_data() # wipe out all game state data
+        close_game_table() # the game before must not answer for one that can't be read
+        st.session_state.load_error = None # shown by main() until a game is open
         st.session_state.button_title = 'Summarize' # a new game opens on the full postmortem
-        st.session_state.session_id = 'unknown session'
         st.session_state.group_id = 'unknown group'
         st.session_state.player_id = 'unknown player'
         st.session_state.partner_id = 'unknown partner'
@@ -345,6 +346,8 @@ def change_game_state():
             sync_url_params_from_state()
             return
         sync_url_params_from_state()
+        # stays when a click ends this run before the game is read
+        st.session_state.load_error = 'This game has not been read. Click Go to read it.'
 
         force = bool(st.session_state.pop('_pbn_generate_force', False))
         try:
@@ -357,13 +360,15 @@ def change_game_state():
                 st.warning(meta['warning'])
             st.session_state.df = pbn_api.postmortem_dataframe(meta.get('key'))
         except pbn_api.PbnApiClientError as e:
-            st.error(str(e))
+            st.session_state.load_error = str(e)
             return
 
         st.session_state.df = filter_dataframe(st.session_state.df, st.session_state.group_id, st.session_state.session_id, st.session_state.player_id, st.session_state.partner_id)
         assert st.session_state.df.select(pl.col(pl.Object)).is_empty(), f"Found Object columns: {[col for col, dtype in st.session_state.df.schema.items() if dtype == pl.Object]}"
 
         open_game_table(st.session_state.df, open_session_duckdb)
+        st.session_state.session_id = 'unknown session' # a game is open: the report is shown
+        st.session_state.load_error = None
 
     return
 
@@ -625,8 +630,7 @@ def reset_game_data():
     }
     
     for key, value in reset_session_vars.items():
-        if key not in st.session_state:
-            st.session_state[key] = value
+        st.session_state[key] = value
 
     return
 
@@ -827,6 +831,8 @@ class PostmortemPbn(PostmortemBase):
                     return
         else:
             self.create_ui()
+        if st.session_state.get('load_error'):
+            st.error(st.session_state.load_error)
         sync_url_params_from_state()
 
 

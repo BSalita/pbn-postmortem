@@ -342,16 +342,21 @@ def augment_boards_df(
     return df
 
 
-def saved_postmortem(url: str, sd_samples: int = DEFAULT_SD_SAMPLES) -> Optional[Tuple[pl.DataFrame, Dict[str, Any]]]:
-    """(df, meta) of a source that was built before, read from its file; None when there is none. Solves nothing."""
+def saved_postmortem(url: str, sd_samples: Optional[int] = None) -> Optional[Tuple[pl.DataFrame, Dict[str, Any]]]:
+    """(df, meta) of a source that was built before, read from its file; None when there is none. Solves nothing.
+
+    sd_samples: only one that was built with this sample count. A game saved without a note of its count passes
+    for the default, which nearly every game is built with; meta says None for it.
+    """
     try:
         df, meta = service.load_postmortem(service.url_to_cache_key(url))
     except FileNotFoundError:
         return None
+    if sd_samples is not None and sd_samples != (meta['sd_samples'] or DEFAULT_SD_SAMPLES):
+        return None
     return df, {
         **meta,
         'cached': True,
-        'sd_samples': sd_samples,
         'query_hint': (
             'Pass this key, or the same URL, to /pbn/boards, /pbn/sql, or /pbn/schema.'
         ),
@@ -386,7 +391,7 @@ def generate_postmortem(
     df = boards_to_mlbridge_df(boards, path_url)
     df = augment_boards_df(df, sd_samples=sd_samples, progress=progress, lock_func=lock_func)
     df = service.apply_default_board_flags(df)
-    service.save_augmented_df_to_cache(df, url)
+    service.save_augmented_df_to_cache(df, url, sd_samples)
     _df, meta = service.load_postmortem(key)
     meta = {
         **meta,

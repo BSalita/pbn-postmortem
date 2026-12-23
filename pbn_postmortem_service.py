@@ -62,14 +62,15 @@ BOARD_SUMMARY_COLUMNS = [
 ]
 
 
-def _sidecar_url(key: str) -> Optional[str]:
+def _sidecar(key: str) -> Dict[str, Any]:
+    """What save_augmented_df_to_cache noted about the game; {} when there is no note."""
     sidecar = CACHE_DIR / f"df-{key}.json"
     if not sidecar.is_file():
-        return None
+        return {}
     try:
-        return json.loads(sidecar.read_text(encoding="utf-8")).get("url")
+        return json.loads(sidecar.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
-        return None
+        return {}
 
 
 def list_cached_postmortems() -> List[Dict[str, Any]]:
@@ -83,10 +84,12 @@ def list_cached_postmortems() -> List[Dict[str, Any]]:
             continue
         key = m.group("key")
         stat = f.stat()
+        noted = _sidecar(key)
         out.append(
             {
                 "key": key,
-                "url": _sidecar_url(key),
+                "url": noted.get("url"),
+                "sd_samples": noted.get("sd_samples"),      # None: saved before 2026-12-24, not known
                 "file": f.name,
                 "size_bytes": stat.st_size,
                 "cached_at": stat.st_mtime,
@@ -131,14 +134,14 @@ def apply_default_board_flags(df: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def save_augmented_df_to_cache(df: Any, url: str) -> pathlib.Path:
-    """Persist the augmented dataframe. A sidecar df-{key}.json records the
-    source URL since it cannot be reconstructed from the sanitized filename."""
+def save_augmented_df_to_cache(df: Any, url: str, sd_samples: Optional[int] = None) -> pathlib.Path:
+    """Persist the augmented dataframe. A sidecar df-{key}.json records the source URL, since it cannot be
+    reconstructed from the sanitized filename, and the sample count that the expected values were made with."""
     CACHE_DIR.mkdir(exist_ok=True)
     key = url_to_cache_key(url)
     cache_file = CACHE_DIR / f'df-{key}.parquet'
     df.write_parquet(cache_file)
-    meta = {'url': url, 'cached_at': datetime.now(timezone.utc).isoformat()}
+    meta = {'url': url, 'sd_samples': sd_samples, 'cached_at': datetime.now(timezone.utc).isoformat()}
     (CACHE_DIR / f'df-{key}.json').write_text(json.dumps(meta), encoding='utf-8')
     with _df_cache_lock:
         _df_cache.clear()
@@ -199,6 +202,7 @@ def load_postmortem(key: Optional[str] = None) -> Tuple[pl.DataFrame, Dict[str, 
         "key": entry["key"],
         "url": entry["url"],
         "cache_file": entry["file"],
+        "sd_samples": entry["sd_samples"],
         "board_count": df.height,
         "game_date": str(df["Date"].first()) if "Date" in df.columns else None,
     }

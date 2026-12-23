@@ -60,6 +60,25 @@ class GameSwitchTests(unittest.TestCase):
         self.open('first.pbn')
         self.assertEqual(self.boards(), [1, 2, 3])
 
+    def test_an_address_that_cannot_be_read_closes_the_game_before(self):
+        self.open('first.pbn')
+        self.assertIsNotNone(self.state.session_id)     # the report is written only while there is one
+        with patch.object(page.pbn_api, 'generate', side_effect=page.pbn_api.PbnApiClientError('no such file')):
+            self.open('wrong.pbn')
+        self.assertIsNone(self.state.session_id)
+        self.assertIsNone(self.state.df)
+        self.assertNotIn('con', self.state)
+        self.assertIn('no such file', self.state.load_error)        # and the reason stays on the page
+        self.open('second.pbn')
+        self.assertEqual((self.boards(), self.state.load_error), ([7, 8], None))
+
+    def test_a_load_that_is_stopped_shows_no_other_game(self):
+        self.open('first.pbn')
+        with patch.object(page.pbn_api, 'generate', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.open('second.pbn')
+        self.assertEqual((self.state.session_id, self.state.df), (None, None))
+        self.assertIn('Click Go', self.state.load_error)
+
     def test_the_connection_is_locked_after_every_switch(self):
         def locked():
             connection = self.state.con
