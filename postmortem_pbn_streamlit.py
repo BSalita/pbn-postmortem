@@ -308,13 +308,18 @@ def sample_count_on_change():
     st.session_state.single_dummy_sample_count = st.session_state.single_dummy_sample_count_number_input
     st.session_state._pbn_generate_force = True
     sync_url_params_from_state()
-    change_game_state()
+    ask_for_game()
 
 
 def show_sql_query_change():
     # toggle whether to show sql query
     st.session_state.show_sql_query = st.session_state.sql_query_checkbox
     sync_url_params_from_state()
+
+
+def ask_for_game():
+    """The visitor wants the game in the address box. main() reads it."""
+    st.session_state.game_asked = True
 
 
 def change_game_state():
@@ -471,7 +476,7 @@ def create_sidebar():
     #default_url = 'GIB-Thorvald-8638-2024-08-23.pbn'
     if 'create_sidebar_text_input_url_key' not in st.session_state:
         st.session_state.create_sidebar_text_input_url_key = default_url
-    st.sidebar.text_input('Enter URL:', on_change=change_game_state, key='create_sidebar_text_input_url_key', help='PBN or LIN file (URL or local name), or a BBO Hand Viewer link with ?lin= or ?linurl=.') # , on_change=change_game_state
+    st.sidebar.text_input('Enter URL:', on_change=ask_for_game, key='create_sidebar_text_input_url_key', help='PBN or LIN file (URL or local name), or a BBO Hand Viewer link with ?lin= or ?linurl=.') # , on_change=ask_for_game
     # using css to change button color for the entire button width. The color was choosen to match the the restrictive text colorizer (:green-background[Go]) used in st.info() below.
     # Only the Go button: the report buttons below keep the default look.
     css = """section[data-testid="stSidebar"] .st-key-create_sidebar_go_button_key button {
@@ -479,7 +484,7 @@ def create_sidebar():
         width: 50px;
         }"""
     st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
-    st.sidebar.button('Go', on_click=change_game_state, key='create_sidebar_go_button_key', help='Load PBN or LIN data from the URL.')
+    st.sidebar.button('Go', on_click=ask_for_game, key='create_sidebar_go_button_key', help='Load PBN or LIN data from the URL.')
 
     if st.session_state.player_id is None:
         return
@@ -836,6 +841,11 @@ class PostmortemPbn(PostmortemBase):
                     st.rerun()
                     return
         else:
+            # This place is there at every click, also when no game is read. A callback would write above the report:
+            # at the next click the report would move up, and the browser would build all its tables again.
+            with st.container():
+                if st.session_state.pop('game_asked', False):
+                    change_game_state()
             self.create_ui()
         if st.session_state.get('load_error'):
             st.error(st.session_state.load_error)
